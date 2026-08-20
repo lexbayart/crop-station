@@ -1,0 +1,1157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crop Station</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      background: #111;
+      color: #ddd;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 14px;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Toolbar (top) */
+    #toolbar {
+      flex: 0 0 48px;
+      height: 48px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 12px;
+      background: #1a1a1a;
+      border-bottom: 1px solid #2a2a2a;
+    }
+
+    /* Workspace (fills remaining space) */
+    #workspace {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: row;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    #viewport {
+      flex: 1 1 auto;
+      background: #111;
+      overflow: hidden;
+      position: relative;
+    }
+    #canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    #inspector {
+      flex: 0 0 280px;
+      width: 280px;
+      background: #1a1a1a;
+      overflow-y: auto;
+      padding: 12px;
+      border-left: 1px solid #2a2a2a;
+    }
+
+    /* Storyboard strip (bottom) */
+    #storyboard {
+      flex: 0 0 auto;
+      height: auto;
+      min-height: 110px;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+      padding: 8px;
+      background: #1a1a1a;
+      border-top: 1px solid #2a2a2a;
+      overflow-x: auto;
+      overflow-y: hidden;
+    }
+
+    /* Buttons */
+    button {
+      background: #222;
+      color: #ddd;
+      border: 1px solid #333;
+      border-radius: 4px;
+      padding: 6px 12px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s, background 0.15s;
+    }
+    button:hover { box-shadow: 0 0 0 2px #e8a33d; color: #e8a33d; }
+    button:active { background: #e8a33d; box-shadow: 0 0 0 2px #e8a33d; color: #111; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* Inputs */
+    input, select, textarea {
+      background: #222;
+      color: #ddd;
+      border: 1px solid #333;
+      border-radius: 4px;
+      padding: 6px 8px;
+      font-size: 13px;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      box-shadow: 0 0 0 2px #e8a33d;
+    }
+
+    /* Accent helpers */
+    .accent { color: #e8a33d; }
+
+    /* Storyboard thumbnails */
+    .thumb {
+      flex: none;
+      position: relative;
+      border-radius: 4px;
+      cursor: pointer;
+      overflow: hidden;
+      box-shadow: 0 0 0 1px #333;
+    }
+    .thumb:hover {
+      box-shadow: 0 0 0 1px #999;
+    }
+    .thumb.active {
+      box-shadow: 0 0 0 2px #e8a33d;
+    }
+    .thumb canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .thumb .idx {
+      position: absolute;
+      left: 4px;
+      top: 4px;
+      font-size: 11px;
+      color: #fff;
+      background: rgba(0,0,0,0.5);
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+    .thumb .badge {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      font-size: 12px;
+      line-height: 1;
+    }
+    .thumb .badge.applied { color: #4caf50; }
+    .thumb .badge.pending { color: #666; }
+    .thumb .btn-delete {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 18px;
+      height: 18px;
+      line-height: 16px;
+      text-align: center;
+      background: rgba(0, 0, 0, 0.75);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.4);
+      border-radius: 50%;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+      display: none;
+      z-index: 10;
+      padding: 0;
+    }
+    .thumb:hover .btn-delete {
+      display: block;
+    }
+    .thumb .btn-delete:hover {
+      background: #e53935;
+      color: #fff;
+      border-color: #e53935;
+    }
+
+    button.active {
+      background: #e8a33d;
+      box-shadow: 0 0 0 2px #e8a33d;
+      color: #111;
+    }
+    #inspector .fit-group {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    #inspector .output-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+      align-items: center;
+    }
+    #inspector #inpFilename {
+      flex: 1;
+      min-width: 90px;
+    }
+    #inspector #meta {
+      font-size: 13px;
+      color: #999;
+      white-space: pre-wrap;
+    }
+    /* Help modal */
+    #helpModal {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+    #helpModal.hidden { display: none; }
+    #helpDialog {
+      background: #1a1a1a;
+      border: 1px solid #333;
+      border-radius: 8px;
+      padding: 24px;
+      max-width: 480px;
+      width: 90%;
+      position: relative;
+    }
+    #helpDialog h2 { margin-bottom: 16px; font-size: 16px; color: #e8a33d; }
+    #helpDialog ul { list-style: none; }
+    #helpDialog li { padding: 6px 0; font-size: 13px; color: #ccc; }
+    #helpDialog kbd {
+      background: #222; border: 1px solid #444; border-radius: 3px;
+      padding: 1px 6px; margin-right: 8px; font-family: monospace; color: #e8a33d;
+    }
+    #helpDialog .usage { margin-top: 16px; padding-top: 16px; border-top: 1px solid #333; font-size: 13px; color: #999; }
+    #btnCloseHelp { position: absolute; top: 12px; right: 12px; padding: 2px 10px; }
+    body.drag-over #viewport { outline: 3px dashed #f5a623; outline-offset: -3px; }
+    .thumb.drop-before { box-shadow: 0 0 0 1px #333, -3px 0 0 0 #e8a33d; }
+    .thumb.drop-after { box-shadow: 0 0 0 1px #333, 3px 0 0 0 #e8a33d; }
+  </style>
+</head>
+<body>
+  <header id="toolbar">
+    <button id="btnOpenInput">Открыть папку</button>
+    <button id="btnSetOutput">Папка сохранения</button>
+    <button id="btnApplyAll">Кадрировать всё и сохранить</button>
+    <select id="selAspect"></select>
+    <select id="selFormat">
+      <option value="png">PNG</option>
+      <option value="jpg">JPG</option>
+    </select>
+    <button id="btnHelp" title="Справка по клавишам">?</button>
+    <span id="status"></span>
+  </header>
+  <main id="workspace">
+    <div id="viewport"><canvas id="canvas"></canvas></div>
+    <aside id="inspector">
+      <div class="fit-group">
+        <button id="btnFitWidth">По ширине</button>
+        <button id="btnFitHeight">По высоте</button>
+      </div>
+      <div class="overlay-group">
+        <label><input type="checkbox" id="chkOverlay" onchange="toggleOverlayMode()"> Накладывать пред. кадр</label>
+        <label>Opacity <input type="range" id="rngOpacity" min="0.05" max="0.9" step="0.05" value="0.4" oninput="setOverlayOpacity(this.value)"></label>
+      </div>
+      <div class="output-group">
+        <label>Имя файла <input type="text" id="inpFilename"></label>
+        <button id="btnApply">Применить и сохранить</button>
+        <label><input type="checkbox" id="chkAuto" checked> Авто-переход</label>
+      </div>
+      <div id="meta"></div>
+    </aside>
+  </main>
+  <footer id="storyboard"></footer>
+  <div id="helpModal" class="hidden">
+    <div id="helpDialog" role="dialog" aria-labelledby="helpTitle">
+      <button id="btnCloseHelp" aria-label="Close">&times;</button>
+      <h2 id="helpTitle">Keyboard Shortcuts</h2>
+      <ul>
+        <li><kbd>&larr; / &rarr;</kbd> or <kbd>A / D</kbd> — previous / next frame</li>
+        <li><kbd>Enter</kbd> — Apply &amp; Save current frame</li>
+        <li><kbd>O</kbd> — toggle overlay (ghost of previous frame)</li>
+        <li><kbd>W / H</kbd> — fit by width / fit by height</li>
+        <li><kbd>Esc</kbd> — close this dialog</li>
+        <li><kbd>+ / - / 0</kbd> — zoom in / out / reset zoom (or trackpad pinch &amp; drag outside frame to pan)</li>
+      </ul>
+      <p class="usage">1) Open input folder &nbsp; 2) Set output folder &nbsp; 3) Drag the amber crop frame &nbsp; 4) Apply &amp; Save (Enter) or Apply All Uncropped</p>
+    </div>
+  </div>
+  <script>
+    const ASPECT_RATIOS = [
+      { name: "16:9", value: 16/9 },
+      { name: "4:3", value: 4/3 },
+      { name: "1:1", value: 1/1 },
+      { name: "2.39:1", value: 2.39/1 }
+    ];
+
+    const state = {
+      aspectRatioName: "16:9",
+      aspectRatio: 16/9,
+      inputDirHandle: null,
+      outputDirHandle: null,
+      exportFormat: "png",
+      jpgQuality: 0.92,
+      autoAdvance: true,
+      overlayMode: false,
+      overlayOpacity: 0.4,
+      currentIndex: 0,
+      images: []
+    };
+
+    function getCurrentImage() {
+      return state.images[state.currentIndex] || null;
+    }
+
+    function navigate(delta) {
+      const len = state.images.length;
+      if (len === 0) return;
+      const newIndex = Math.min(Math.max(state.currentIndex + delta, 0), len - 1);
+      if (newIndex !== state.currentIndex) {
+        state.currentIndex = newIndex;
+        renderCanvas();
+        renderStoryboard();
+      }
+    }
+
+    function deleteFrame(index) {
+      if (index < 0 || index >= state.images.length) return;
+      const [removed] = state.images.splice(index, 1);
+      if (removed && removed.url) {
+        try { URL.revokeObjectURL(removed.url); } catch (e) {}
+      }
+      if (state.images.length === 0) {
+        state.currentIndex = 0;
+      } else if (state.currentIndex >= state.images.length) {
+        state.currentIndex = state.images.length - 1;
+      } else if (index < state.currentIndex) {
+        state.currentIndex--;
+      }
+      const status = document.getElementById('status');
+      if (status) status.textContent = `Удален кадр ${index + 1}. Осталось: ${state.images.length}`;
+      renderStoryboard();
+      renderCanvas();
+    }
+
+    const helpModal = document.getElementById('helpModal');
+    function showHelp() { helpModal.classList.remove('hidden'); }
+    function hideHelp() { helpModal.classList.add('hidden'); }
+    document.getElementById('btnHelp').addEventListener('click', showHelp);
+    document.getElementById('btnCloseHelp').addEventListener('click', hideHelp);
+    helpModal.addEventListener('click', (e) => { if (e.target === helpModal) hideHelp(); });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { hideHelp(); return; }
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applyCurrent();
+      } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+        e.preventDefault();
+        navigate(-1);
+      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+        e.preventDefault();
+        navigate(1);
+      } else if (e.key === 'o' || e.key === 'O') {
+        toggleOverlayMode();
+      } else if (e.key === 'w' || e.key === 'W') {
+        setFitMode('width');
+      } else if (e.key === 'h' || e.key === 'H') {
+        setFitMode('height');
+    } else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      const vp = document.getElementById('viewport');
+      zoomAt(vp.clientWidth / 2, vp.clientHeight / 2, 1.15);
+      renderCanvas();
+    } else if (e.key === '-' || e.key === '_') {
+      e.preventDefault();
+      const vp = document.getElementById('viewport');
+      zoomAt(vp.clientWidth / 2, vp.clientHeight / 2, 1 / 1.15);
+      renderCanvas();
+    } else if (e.key === '0') {
+      e.preventDefault();
+      const img = getCurrentImage();
+      resetZoom(img);
+      renderCanvas();
+    }
+    });
+
+    function setAspectRatio(name) {
+      const ratio = ASPECT_RATIOS.find(r => r.name === name);
+      if (ratio) {
+        state.aspectRatioName = ratio.name;
+        state.aspectRatio = ratio.value;
+      }
+    }
+
+    function setFitMode(mode) {
+      const img = getCurrentImage();
+      if (!img) return;
+      img.fitMode = mode;
+      img.cropRect = calculateCropRect(img, mode, state.aspectRatio);
+      redrawActiveThumb();
+      const bw = document.getElementById('btnFitWidth');
+      const bh = document.getElementById('btnFitHeight');
+      bw.classList.toggle('active', mode === 'width');
+      bh.classList.toggle('active', mode === 'height');
+      renderCanvas();
+    }
+
+    function resetZoom(img) {
+      if (!img) return;
+      img.userZoom = 1.0;
+      img.panX = 0;
+      img.panY = 0;
+    }
+
+    function zoomAt(mx, my, factor) {
+      const img = getCurrentImage();
+      if (!img || !img.width) return;
+      const viewport = document.getElementById('viewport');
+      const vw = viewport.clientWidth;
+      const vh = viewport.clientHeight;
+      const oldZoom = img.userZoom || 1.0;
+      const newZoom = Math.max(0.1, Math.min(10.0, oldZoom * factor));
+      if (newZoom === oldZoom) return;
+
+      const S_fit = Math.min(vw / img.width, vh / img.height);
+      const S_old = S_fit * oldZoom;
+      const ox_old = (vw - img.width * S_old) / 2 + (img.panX || 0);
+      const oy_old = (vh - img.height * S_old) / 2 + (img.panY || 0);
+
+      const imgX = (mx - ox_old) / S_old;
+      const imgY = (my - oy_old) / S_old;
+
+      const S_new = S_fit * newZoom;
+      const ox_fit = (vw - img.width * S_new) / 2;
+      const oy_fit = (vh - img.height * S_new) / 2;
+
+      img.userZoom = newZoom;
+      img.panX = mx - imgX * S_new - ox_fit;
+      img.panY = my - imgY * S_new - oy_fit;
+    }
+
+    function toggleOverlayMode() {
+      state.overlayMode = !state.overlayMode;
+      const chk = document.getElementById('chkOverlay');
+      if (chk) chk.checked = state.overlayMode;
+      renderCanvas();
+    }
+
+    function setOverlayOpacity(val) {
+      state.overlayOpacity = parseFloat(val);
+      if (!state.overlayMode) {
+        state.overlayMode = true;
+        const chk = document.getElementById('chkOverlay');
+        if (chk) chk.checked = true;
+      }
+      renderCanvas();
+    }
+
+    function updateInspector() {
+      const bw = document.getElementById('btnFitWidth');
+      const bh = document.getElementById('btnFitHeight');
+      const inpFilename = document.getElementById('inpFilename');
+      const meta = document.getElementById('meta');
+      const rngOpacity = document.getElementById('rngOpacity');
+      if (rngOpacity && document.activeElement !== rngOpacity) {
+        rngOpacity.value = state.overlayOpacity;
+      }
+      const img = getCurrentImage();
+      if (!img) {
+        bw.classList.remove('active');
+        bh.classList.remove('active');
+        inpFilename.value = '';
+        meta.textContent = '';
+        return;
+      }
+      bw.classList.toggle('active', img.fitMode === 'width');
+      bh.classList.toggle('active', img.fitMode === 'height');
+      if (document.activeElement !== inpFilename) {
+        const fmt = resolveExportFormat(img);
+        const base = (img.customName && img.customName.trim()) ? img.customName.trim() : buildOutputFilename(img);
+        inpFilename.value = base + '.' + fmt;
+      }
+      const cr = img.cropRect;
+      meta.textContent = `${img.name} — ${img.width}x${img.height} → crop ${cr ? cr.w + 'x' + cr.h : '—'}`;
+    }
+
+    const IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp)$/i;
+
+    async function setOutputFolder() {
+      const status = document.getElementById('status');
+      if (!window.showDirectoryPicker) {
+        status.textContent = 'Browser does not support directory picker';
+        return;
+      }
+      try {
+        state.outputDirHandle = await window.showDirectoryPicker();
+        status.textContent = 'Output folder set';
+      } catch (e) {
+        if (e.name !== 'AbortError') status.textContent = 'Failed to set output folder';
+      }
+    }
+
+    async function openInputFolder() {
+      const status = document.getElementById('status');
+      try {
+        let dirHandle;
+        if (window.showDirectoryPicker) {
+          dirHandle = await window.showDirectoryPicker();
+        } else {
+          // ponytail: fallback for non-Chromium browsers
+          const input = document.createElement('input');
+          input.type = 'file';
+          input.setAttribute('webkitdirectory', '');
+          input.multiple = true;
+          input.style.display = 'none';
+          document.body.appendChild(input);
+          input.click();
+          const files = await new Promise((res, rej) => {
+            input.addEventListener('change', () => res(input.files), { once: true });
+            input.addEventListener('cancel', () => rej(new DOMException('cancelled', 'AbortError')), { once: true });
+          });
+          if (!files.length) return;
+          // build a fake handle-less list: use files directly
+          status.textContent = 'Loading images…';
+          const items = [];
+          for (const file of files) {
+            if (!IMAGE_EXT_RE.test(file.name)) continue;
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            // ponytail: EXIF orientation is auto-applied by the browser when drawing <img> to canvas in modern Chrome/Edge — no manual handling needed.
+            const loadedImg = await new Promise((res) => { img.onload = () => res(img); img.onerror = () => res(null); img.src = url; });
+            if (loadedImg === null) { URL.revokeObjectURL(url); continue; }
+            items.push({ id: file.name, file, name: file.name, url, imgElement: img, width: img.naturalWidth, height: img.naturalHeight, fitMode: 'height', userZoom: 1.0, panX: 0, panY: 0, cropRect: null, applied: false, savedFilename: null });
+          }
+          items.sort((a, b) => a.name.localeCompare(b.name));
+          state.inputDirHandle = null;
+          state.images = items;
+          state.currentIndex = 0;
+          status.textContent = `${items.length} images loaded`;
+          renderStoryboard();
+          renderCanvas();
+          return;
+        }
+
+        state.inputDirHandle = dirHandle;
+        status.textContent = 'Scanning images…';
+
+        const entries = [];
+        for await (const [name, handle] of dirHandle.entries()) {
+          if (handle.kind !== 'file') continue;
+          if (!IMAGE_EXT_RE.test(name)) continue;
+          entries.push([name, handle]);
+        }
+        entries.sort((a, b) => a[0].localeCompare(b[0]));
+
+        const images = [];
+        for (const [name, handle] of entries) {
+          const file = await handle.getFile();
+          const url = URL.createObjectURL(file);
+          const img = new Image();
+          const loadedImg = await new Promise((res) => { img.onload = () => res(img); img.onerror = () => res(null); img.src = url; });
+          if (loadedImg === null) { URL.revokeObjectURL(url); continue; }
+          images.push({ id: name, file, name, url, imgElement: img, width: img.naturalWidth, height: img.naturalHeight, fitMode: 'height', userZoom: 1.0, panX: 0, panY: 0, cropRect: null, applied: false, savedFilename: null });
+        }
+
+        state.images = images;
+        state.currentIndex = 0;
+        status.textContent = `${images.length} images loaded`;
+        renderStoryboard();
+        renderCanvas();
+      } catch (err) {
+        if (err.name === 'AbortError') return; // user cancelled
+        status.textContent = err.message || String(err);
+      }
+    }
+
+    async function loadFiles(files) {
+      const items = [];
+      for (const file of files) {
+        if (!IMAGE_EXT_RE.test(file.name)) continue;
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        const loadedImg = await new Promise((res) => { img.onload = () => res(img); img.onerror = () => res(null); img.src = url; });
+        if (loadedImg === null) { URL.revokeObjectURL(url); continue; }
+        items.push({ id: file.name, file, name: file.name, url, imgElement: img, width: img.naturalWidth, height: img.naturalHeight, fitMode: 'height', userZoom: 1.0, panX: 0, panY: 0, cropRect: null, applied: false, savedFilename: null });
+      }
+      if (items.length === 0) return;
+      state.images.push(...items);
+      state.currentIndex = state.images.length - items.length;
+      document.getElementById('status').textContent = state.images.length + ' images loaded';
+      renderStoryboard();
+      renderCanvas();
+    }
+
+    let view = { S: 1, ox: 0, oy: 0 };
+
+    function calculateCropRect(image, fitMode, aspectRatio) {
+      let w, h, x, y;
+      if (fitMode === 'height') {
+        h = image.height;
+        w = Math.round(image.height * aspectRatio);
+        if (w > image.width) { w = image.width; h = Math.round(image.width / aspectRatio); }
+        x = Math.floor((image.width - w) / 2);
+        y = 0;
+      } else {
+        w = image.width;
+        h = Math.round(image.width / aspectRatio);
+        // ponytail: crop frame never exceeds source bounds — no upscaling, original resolution preserved.
+        if (h > image.height) { h = image.height; w = Math.round(image.height * aspectRatio); }
+        x = 0;
+        y = Math.floor((image.height - h) / 2);
+      }
+      return { x, y, w, h, ratio: aspectRatio };
+    }
+
+    function ensureCropRect(image) {
+      if (image.cropRect === null || image.cropRect.ratio !== state.aspectRatio) {
+        image.cropRect = calculateCropRect(image, image.fitMode, state.aspectRatio);
+      }
+    }
+
+    function resolveExportFormat(imageItem) {
+      const name = imageItem.name || '';
+      const type = imageItem.file ? imageItem.file.type : '';
+      const isWeb = type === 'image/webp' || /\.(webp|bmp|tif|tiff)$/i.test(name);
+      return isWeb ? 'png' : state.exportFormat;
+    }
+
+    function buildOutputFilename(imageItem) {
+      const base = (imageItem.name || 'image').replace(/\.[^.]+$/, '');
+      return base + '_' + state.aspectRatioName.replace(':', 'x');
+    }
+
+
+    async function uniqueFilename(dirHandle, base, format) {
+      let name = base + '.' + format;
+      for (let i = 1; i < 100; i++) {
+        try {
+          await dirHandle.getFileHandle(name);
+          name = base + '_' + i + '.' + format;
+        } catch (e) {
+          return name;
+        }
+      }
+      return name;
+    }
+
+    function saveBlobFallback(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+    async function saveCroppedImage(img, filename) {
+      const format = resolveExportFormat(img);
+      const blob = await exportCroppedBlob(img, format);
+      if (state.outputDirHandle) {
+        const fh = await state.outputDirHandle.getFileHandle(filename, { create: true });
+        const w = await fh.createWritable();
+        await w.write(blob);
+        await w.close();
+      } else {
+        saveBlobFallback(blob, filename);
+      }
+      img.applied = true;
+      img.savedFilename = filename;
+    }
+    function exportCroppedBlob(imageItem, format) {
+      ensureCropRect(imageItem);
+      const cropRect = imageItem.cropRect;
+      const c = document.createElement('canvas');
+      c.width = cropRect.w;
+      c.height = cropRect.h;
+      const ctx = c.getContext('2d');
+      if (format === 'jpg') {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, c.width, c.height);
+      }
+      ctx.drawImage(imageItem.imgElement, cropRect.x, cropRect.y, cropRect.w, cropRect.h, 0, 0, cropRect.w, cropRect.h);
+      return new Promise((resolve, reject) => {
+        c.toBlob(
+          (blob) => blob ? resolve(blob) : reject(new Error('toBlob returned null')),
+          format === 'jpg' ? 'image/jpeg' : 'image/png',
+          format === 'jpg' ? state.jpgQuality : undefined
+        );
+      });
+    }
+
+    async function applyCurrent() {
+      const img = getCurrentImage();
+      const status = document.getElementById('status');
+      if (!img) return;
+      if (!state.outputDirHandle && window.showDirectoryPicker) {
+        await setOutputFolder();
+      }
+      try {
+        const format = resolveExportFormat(img);
+        const base = (img.customName && img.customName.trim()) ? img.customName.trim() : buildOutputFilename(img);
+        const filename = state.outputDirHandle ? await uniqueFilename(state.outputDirHandle, base, format) : `${base}.${format}`;
+        await saveCroppedImage(img, filename);
+        status.textContent = 'Сохранено: ' + filename;
+        renderStoryboard();
+        renderCanvas();
+        if (state.autoAdvance && state.currentIndex < state.images.length - 1) {
+          navigate(1);
+        }
+      } catch (err) {
+        if (err.name !== 'AbortError') status.textContent = 'Ошибка: ' + err.message;
+      }
+    }
+
+    async function exportAllFrames() {
+      const status = document.getElementById('status');
+      const btn = document.getElementById('btnApplyAll');
+      if (state.images.length === 0) {
+        status.textContent = 'Нет изображений для экспорта';
+        return;
+      }
+      if (!state.outputDirHandle && window.showDirectoryPicker) {
+        await setOutputFolder();
+      }
+      btn.disabled = true;
+      try {
+        let done = 0;
+        const total = state.images.length;
+        for (let i = 0; i < total; i++) {
+          const img = state.images[i];
+          status.textContent = `Экспорт ${done + 1}/${total}...`;
+          ensureCropRect(img);
+          const format = resolveExportFormat(img);
+          const base = (img.customName && img.customName.trim()) ? img.customName.trim() : buildOutputFilename(img);
+          const filename = state.outputDirHandle ? await uniqueFilename(state.outputDirHandle, base, format) : `${base}.${format}`;
+          await saveCroppedImage(img, filename);
+          done++;
+          if (!state.outputDirHandle) {
+            await new Promise(r => setTimeout(r, 150));
+          }
+        }
+        status.textContent = `Успешно экспортировано: ${done} кадров`;
+        renderStoryboard();
+        renderCanvas();
+      } catch (err) {
+        if (err.name !== 'AbortError') status.textContent = 'Ошибка: ' + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function drawThirdsGrid(ctx, cx, cy, cw, ch) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(cx + cw / 3, cy);
+      ctx.lineTo(cx + cw / 3, cy + ch);
+      ctx.moveTo(cx + 2 * cw / 3, cy);
+      ctx.lineTo(cx + 2 * cw / 3, cy + ch);
+      ctx.moveTo(cx, cy + ch / 3);
+      ctx.lineTo(cx + cw, cy + ch / 3);
+      ctx.moveTo(cx, cy + 2 * ch / 3);
+      ctx.lineTo(cx + cw, cy + 2 * ch / 3);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    function renderCanvas() {
+      const canvas = document.getElementById('canvas');
+      const viewport = document.getElementById('viewport');
+      const vw = viewport.clientWidth;
+      const vh = viewport.clientHeight;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = vw * dpr;
+      canvas.height = vh * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = '#111';
+      ctx.fillRect(0, 0, vw, vh);
+      const img = getCurrentImage();
+      if (!img || !img.width) {
+        ctx.fillStyle = '#666';
+        ctx.font = '16px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Open an input folder to start', vw / 2, vh / 2);
+        view = { S: 1, ox: 0, oy: 0 };
+        updateInspector();
+        return;
+      }
+      ensureCropRect(img);
+      const userZoom = img.userZoom || 1.0;
+      const panX = img.panX || 0;
+      const panY = img.panY || 0;
+      const S = Math.min(vw / img.width, vh / img.height) * userZoom;
+      const ox = (vw - img.width * S) / 2 + panX;
+      const oy = (vh - img.height * S) / 2 + panY;
+      view = { S, ox, oy };
+      ctx.drawImage(img.imgElement, ox, oy, img.width * S, img.height * S);
+      // ponytail: ghost overlay — draw previous frame with globalAlpha after current so it is visible
+      if (state.overlayMode && state.currentIndex > 0) {
+        const prevImg = state.images[state.currentIndex - 1];
+        if (prevImg && prevImg.width) {
+          const pS = Math.min(vw / prevImg.width, vh / prevImg.height) * userZoom;
+          const pOx = (vw - prevImg.width * pS) / 2 + panX;
+          const pOy = (vh - prevImg.height * pS) / 2 + panY;
+          ctx.save();
+          ctx.globalAlpha = state.overlayOpacity;
+          ctx.drawImage(prevImg.imgElement, pOx, pOy, prevImg.width * pS, prevImg.height * pS);
+          ctx.restore();
+        }
+      }
+      // crop box + scrim
+      const cx = ox + img.cropRect.x * S;
+      const cy = oy + img.cropRect.y * S;
+      const cw = img.cropRect.w * S;
+      const ch = img.cropRect.h * S;
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(0, 0, vw, cy);
+      ctx.fillRect(0, cy + ch, vw, vh - cy - ch);
+      ctx.fillRect(0, cy, cx, ch);
+      ctx.fillRect(cx + cw, cy, vw - cx - cw, ch);
+      ctx.restore();
+      ctx.strokeStyle = '#e8a33d';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cx, cy, cw, ch);
+      drawThirdsGrid(ctx, cx, cy, cw, ch);
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx + 2, cy + 2, cw - 4, ch - 4);
+      // corner handles
+      const h = 8;
+      ctx.fillStyle = '#e8a33d';
+      [[cx, cy], [cx + cw, cy], [cx, cy + ch], [cx + cw, cy + ch]].forEach(([hx, hy]) => {
+        ctx.fillRect(hx - h / 2, hy - h / 2, h, h);
+      });
+      if (state.overlayMode && state.currentIndex > 0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.font = '12px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('Overlay: frame ' + state.currentIndex, 8, 8);
+      }
+      updateInspector();
+    }
+
+    // Thumbnail box size: max dimension 140px, aspect = crop ratio.
+    // Landscape: 140 wide x 140/ratio tall. Portrait (ratio<1): height capped at 140, width scaled.
+    // Both CSS box and canvas use THIS function -> box aspect always == canvas aspect -> no distortion.
+    function thumbBoxSize(ratio) {
+      const r = ratio > 0 ? ratio : state.aspectRatio;
+      let w = 140, h = Math.round(140 / r);
+      if (h > 140) { h = 140; w = Math.round(140 * r); }
+      return { w, h };
+    }
+    function renderStoryboard() {
+      const sb = document.getElementById('storyboard');
+      sb.innerHTML = '';
+      state.images.forEach((item, i) => {
+        if (!item.url) item.url = URL.createObjectURL(item.file);
+        const thumb = document.createElement('div');
+        thumb.className = 'thumb' + (i === state.currentIndex ? ' active' : '');
+        thumb.draggable = true;
+        thumb.dataset.index = String(i);
+        const cv = document.createElement('canvas');
+        cv.className = 'thumb-img';
+        thumb.appendChild(cv);
+        const box = thumbBoxSize(item.cropRect ? (item.cropRect.ratio || item.cropRect.w / item.cropRect.h) : state.aspectRatio);
+        thumb.style.width = box.w + 'px';
+        thumb.style.height = box.h + 'px';
+        const drawThumb = () => {
+          const el = item.imgElement;
+          if (!el || !el.complete || !el.naturalWidth) return false;
+          const cr = item.cropRect || { x: 0, y: 0, w: el.naturalWidth, h: el.naturalHeight, ratio: state.aspectRatio };
+          cv.width = box.w;
+          cv.height = box.h;
+          cv.getContext('2d').drawImage(el, cr.x, cr.y, cr.w, cr.h, 0, 0, cv.width, cv.height);
+          return true;
+        };
+        if (!drawThumb() && item.imgElement) {
+          item.imgElement.addEventListener('load', drawThumb, { once: true });
+        }
+        const idx = document.createElement('span');
+        idx.className = 'idx';
+        idx.textContent = i + 1;
+        thumb.appendChild(idx);
+        const badge = document.createElement('span');
+        badge.className = 'badge ' + (item.applied ? 'applied' : 'pending');
+        badge.textContent = item.applied ? '\u2713' : '\u2022';
+        thumb.appendChild(badge);
+          const btnDel = document.createElement('button');
+          btnDel.className = 'btn-delete';
+          btnDel.innerHTML = '&times;';
+          btnDel.title = 'Удалить кадр';
+          btnDel.addEventListener('click', (e) => {
+            e.stopPropagation();
+            deleteFrame(i);
+          });
+          thumb.appendChild(btnDel);
+        thumb.addEventListener('click', () => {
+          state.currentIndex = i;
+          renderStoryboard();
+          renderCanvas();
+        });
+        sb.appendChild(thumb);
+      });
+      const active = sb.querySelector('.thumb.active');
+      if (active) active.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+
+    }
+    let dragIndex = null;
+    const sbEl = document.getElementById('storyboard');
+    sbEl.addEventListener('dragstart', (e) => {
+      const t = e.target.closest('.thumb');
+      if (!t) return;
+      dragIndex = parseInt(t.dataset.index, 10);
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(dragIndex));
+    });
+    sbEl.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  const t = e.target.closest('.thumb');
+  sbEl.querySelectorAll('.thumb').forEach(th => th.classList.remove('drop-before', 'drop-after'));
+  if (!t) return;
+  const r = t.getBoundingClientRect();
+  t.classList.add((e.clientX - r.left) < r.width / 2 ? 'drop-before' : 'drop-after');
+});
+    sbEl.addEventListener('drop', (e) => {
+  e.preventDefault();
+  sbEl.querySelectorAll('.thumb').forEach(th => th.classList.remove('drop-before', 'drop-after'));
+  const t = e.target.closest('.thumb');
+  if (!t || dragIndex === null) return;
+  const r = t.getBoundingClientRect();
+  let toIndex = parseInt(t.dataset.index, 10);
+  if ((e.clientX - r.left) >= r.width / 2) toIndex += 1;
+  if (toIndex === dragIndex || toIndex === dragIndex + 1) { dragIndex = null; return; }
+  const [item] = state.images.splice(dragIndex, 1);
+  state.images.splice(toIndex, 0, item);
+  if (state.currentIndex === dragIndex) state.currentIndex = toIndex;
+  else if (dragIndex < state.currentIndex && toIndex >= state.currentIndex) state.currentIndex--;
+  else if (dragIndex > state.currentIndex && toIndex <= state.currentIndex) state.currentIndex++;
+  dragIndex = null;
+  renderStoryboard();
+  renderCanvas();
+});
+    sbEl.addEventListener('dragend', () => {
+  sbEl.querySelectorAll('.thumb').forEach(th => th.classList.remove('drop-before', 'drop-after'));
+  dragIndex = null;
+});
+
+    document.getElementById('btnOpenInput').addEventListener('click', openInputFolder);
+    document.getElementById('btnSetOutput').addEventListener('click', setOutputFolder);
+    document.getElementById('selFormat').addEventListener('change', (e) => {
+      state.exportFormat = e.target.value;
+    });
+    let dragState = null;
+
+    const canvasEl = document.getElementById('canvas');
+
+    canvasEl.addEventListener('mousedown', (e) => {
+      const rect = canvasEl.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const img = getCurrentImage();
+      if (!img || !img.cropRect) return;
+      const { S, ox, oy } = view;
+      const cr = img.cropRect;
+      const cx = ox + cr.x * S, cy = oy + cr.y * S, cw = cr.w * S, ch = cr.h * S;
+      const near = (px, py, hx, hy) => Math.abs(px - hx) <= 10 && Math.abs(py - hy) <= 10;
+      const corners = [
+        { key: 'tl', sx: cx, sy: cy },
+        { key: 'tr', sx: cx + cw, sy: cy },
+        { key: 'bl', sx: cx, sy: cy + ch },
+        { key: 'br', sx: cx + cw, sy: cy + ch },
+      ];
+      const hitCorner = corners.find(c => near(mx, my, c.sx, c.sy));
+      if (hitCorner) {
+        dragState = { mode: 'resize', corner: hitCorner.key, startMouseX: e.clientX, startMouseY: e.clientY, startCropX: cr.x, startCropY: cr.y, startW: cr.w, startH: cr.h };
+        canvasEl.style.cursor = 'grabbing';
+        return;
+      }
+      const imgX = (mx - ox) / S;
+      const imgY = (my - oy) / S;
+      const tol = 6 / S;
+      if (imgX >= cr.x - tol && imgX <= cr.x + cr.w + tol &&
+          imgY >= cr.y - tol && imgY <= cr.y + cr.h + tol) {
+        dragState = { mode: 'move', startMouseX: e.clientX, startMouseY: e.clientY, startCropX: cr.x, startCropY: cr.y };
+        canvasEl.style.cursor = 'grabbing';
+      } else {
+        dragState = { mode: 'pan', startMouseX: e.clientX, startMouseY: e.clientY, startPanX: img.panX || 0, startPanY: img.panY || 0 };
+        canvasEl.style.cursor = 'grabbing';
+      }
+    });
+
+    canvasEl.addEventListener('mousemove', (e) => {
+      const rect = canvasEl.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const img = getCurrentImage();
+      if (!img || !img.cropRect) return;
+      const { S, ox, oy } = view;
+      if (!dragState) {
+        const cr = img.cropRect;
+        const cx = ox + cr.x * S, cy = oy + cr.y * S, cw = cr.w * S, ch = cr.h * S;
+        const near = (px, py, hx, hy) => Math.abs(px - hx) <= 10 && Math.abs(py - hy) <= 10;
+        if (near(mx, my, cx, cy) || near(mx, my, cx + cw, cy + ch)) canvasEl.style.cursor = 'nwse-resize';
+        else if (near(mx, my, cx + cw, cy) || near(mx, my, cx, cy + ch)) canvasEl.style.cursor = 'nesw-resize';
+        else canvasEl.style.cursor = 'grab';
+        return;
+      }
+      if (dragState.mode === 'resize') {
+        const dx = (e.clientX - dragState.startMouseX) / S;
+        const dy = (e.clientY - dragState.startMouseY) / S;
+        const ratio = state.aspectRatio;
+        const s = dragState;
+        const right = s.startCropX + s.startW;
+        const bottom = s.startCropY + s.startH;
+
+        let dw_x = 0, dw_y = 0;
+        if (s.corner === 'br') { dw_x = dx; dw_y = dy * ratio; }
+        else if (s.corner === 'tl') { dw_x = -dx; dw_y = -dy * ratio; }
+        else if (s.corner === 'tr') { dw_x = dx; dw_y = -dy * ratio; }
+        else if (s.corner === 'bl') { dw_x = -dx; dw_y = dy * ratio; }
+
+        const dw = Math.abs(dw_x) >= Math.abs(dw_y) ? dw_x : dw_y;
+        let newW = s.startW + dw;
+
+        let maxW = img.width;
+        if (s.corner === 'br') maxW = Math.min(img.width - s.startCropX, (img.height - s.startCropY) * ratio);
+        else if (s.corner === 'tl') maxW = Math.min(right, bottom * ratio);
+        else if (s.corner === 'tr') maxW = Math.min(img.width - s.startCropX, bottom * ratio);
+        else if (s.corner === 'bl') maxW = Math.min(right, (img.height - s.startCropY) * ratio);
+
+        const MIN = Math.min(64, maxW);
+        newW = Math.max(MIN, Math.min(newW, maxW));
+        const newH = newW / ratio;
+
+        let x = s.startCropX, y = s.startCropY;
+        if (s.corner === 'br') { x = s.startCropX; y = s.startCropY; }
+        else if (s.corner === 'tl') { x = right - newW; y = bottom - newH; }
+        else if (s.corner === 'tr') { x = s.startCropX; y = bottom - newH; }
+        else if (s.corner === 'bl') { x = right - newW; y = s.startCropY; }
+
+        img.fitMode = 'custom';
+        img.cropRect = { x: Math.round(x), y: Math.round(y), w: Math.round(newW), h: Math.round(newH), ratio };
+        redrawActiveThumb();
+        renderCanvas();
+        return;
+      }
+      if (dragState.mode === 'pan') {
+        img.panX = dragState.startPanX + (e.clientX - dragState.startMouseX);
+        img.panY = dragState.startPanY + (e.clientY - dragState.startMouseY);
+        renderCanvas();
+        return;
+      }
+      const dx = (e.clientX - dragState.startMouseX) / S;
+      const dy = (e.clientY - dragState.startMouseY) / S;
+      img.fitMode = 'custom';
+      img.cropRect.x = Math.max(0, Math.min(img.width - img.cropRect.w, dragState.startCropX + dx));
+      img.cropRect.y = Math.max(0, Math.min(img.height - img.cropRect.h, dragState.startCropY + dy));
+      redrawActiveThumb();
+      renderCanvas();
+    });
+
+    // Redraw the selected thumbnail's canvas from its cropRect (shared by drag end + live drag).
+    function redrawActiveThumb() {
+      const act = document.querySelector('.thumb.active canvas.thumb-img');
+      if (!act) return;
+      const item = getCurrentImage();
+      const el = item && item.imgElement;
+      if (!el || !el.complete || !el.naturalWidth) return;
+      const cr = item.cropRect || { x: 0, y: 0, w: el.naturalWidth, h: el.naturalHeight, ratio: state.aspectRatio };
+      const box = thumbBoxSize(cr.ratio || (cr.w / cr.h));
+      act.width = box.w;
+      act.height = box.h;
+      act.getContext('2d').drawImage(el, cr.x, cr.y, cr.w, cr.h, 0, 0, act.width, act.height);
+    }
+
+    function stopDrag() {
+      dragState = null;
+      canvasEl.style.cursor = 'grab';
+      redrawActiveThumb();
+    }
+
+    canvasEl.addEventListener('mouseup', stopDrag);
+    canvasEl.addEventListener('mouseleave', stopDrag);
+    canvasEl.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const img = getCurrentImage();
+    if (!img) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const zoomFactor = e.ctrlKey ? Math.pow(1.01, -e.deltaY) : (e.deltaY < 0 ? 1.1 : 0.9);
+    zoomAt(mx, my, zoomFactor);
+    renderCanvas();
+  }, { passive: false });
+    canvasEl.style.cursor = 'grab';
+
+    document.getElementById('btnFitWidth').addEventListener('click', () => setFitMode('width'));
+    document.getElementById('btnFitHeight').addEventListener('click', () => setFitMode('height'));
+    document.getElementById('btnApply').addEventListener('click', applyCurrent);
+    document.getElementById('btnApplyAll').addEventListener('click', exportAllFrames);
+    const chkAuto = document.getElementById('chkAuto');
+    chkAuto.addEventListener('change', () => { state.autoAdvance = chkAuto.checked; });
+    const inpFilename = document.getElementById('inpFilename');
+    inpFilename.addEventListener('input', () => {
+      const img = getCurrentImage();
+      if (!img) return;
+      let v = inpFilename.value.trim().replace(/\.(png|jpe?g)$/i, '');
+      img.customName = v;
+    });
+    window.addEventListener('resize', renderCanvas);
+
+    const selAspect = document.getElementById('selAspect');
+    ASPECT_RATIOS.forEach(r => {
+      const opt = document.createElement('option');
+      opt.value = r.name;
+      opt.textContent = r.name;
+      selAspect.appendChild(opt);
+    });
+    selAspect.value = state.aspectRatioName;
+    selAspect.addEventListener('change', () => {
+      setAspectRatio(selAspect.value);
+      state.images.forEach(img => {
+        img.cropRect = calculateCropRect(img, img.fitMode, state.aspectRatio);
+      });
+      renderCanvas();
+      renderStoryboard();
+    });
+
+    renderCanvas();
+
+    window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drag-over'); });
+    window.addEventListener('dragleave', (e) => { if (e.target === document.body) document.body.classList.remove('drag-over'); });
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      document.body.classList.remove('drag-over');
+      if (e.dataTransfer && e.dataTransfer.files.length) loadFiles(e.dataTransfer.files);
+    });
+
+    if (!window.showDirectoryPicker) {
+      document.getElementById('status').textContent = 'Работает в режиме скачивания (showDirectoryPicker недоступен)';
+      const btnSetOutput = document.getElementById('btnSetOutput');
+      if (btnSetOutput) btnSetOutput.disabled = true;
+    }
+  </script>
+</body>
+</html>
