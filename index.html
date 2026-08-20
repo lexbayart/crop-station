@@ -108,9 +108,6 @@
       box-shadow: 0 0 0 2px #e8a33d;
     }
 
-    /* Accent helpers */
-    .accent { color: #e8a33d; }
-
     /* Storyboard thumbnails */
     .thumb {
       flex: none;
@@ -317,9 +314,10 @@
       if (len === 0) return;
       const newIndex = Math.min(Math.max(state.currentIndex + delta, 0), len - 1);
       if (newIndex !== state.currentIndex) {
+        const oldIndex = state.currentIndex;
         state.currentIndex = newIndex;
         renderCanvas();
-        renderStoryboard();
+        updateActiveThumb(oldIndex, state.currentIndex);
       }
     }
 
@@ -458,6 +456,7 @@
       renderCanvas();
     }
 
+    let _lastFilename = undefined, _lastMeta = undefined; // ponytail: skip DOM writes when unchanged
     function updateInspector() {
       const bw = document.getElementById('btnFitWidth');
       const bh = document.getElementById('btnFitHeight');
@@ -471,8 +470,8 @@
       if (!img) {
         bw.classList.remove('active');
         bh.classList.remove('active');
-        inpFilename.value = '';
-        meta.textContent = '';
+        if (inpFilename.value !== '') { inpFilename.value = ''; _lastFilename = ''; }
+        if (meta.textContent !== '') { meta.textContent = ''; _lastMeta = ''; }
         return;
       }
       bw.classList.toggle('active', img.fitMode === 'width');
@@ -480,10 +479,12 @@
       if (document.activeElement !== inpFilename) {
         const fmt = resolveExportFormat(img);
         const base = (img.customName && img.customName.trim()) ? img.customName.trim() : buildOutputFilename(img);
-        inpFilename.value = base + '.' + fmt;
+        const fv = base + '.' + fmt;
+        if (fv !== _lastFilename) { inpFilename.value = fv; _lastFilename = fv; }
       }
       const cr = img.cropRect;
-      meta.textContent = `${img.name} — ${img.width}x${img.height} → crop ${cr ? cr.w + 'x' + cr.h : '—'}`;
+      const mv = `${img.name} — ${img.width}x${img.height} → crop ${cr ? cr.w + 'x' + cr.h : '—'}`;
+      if (mv !== _lastMeta) { meta.textContent = mv; _lastMeta = mv; }
     }
 
     const IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp)$/i;
@@ -536,6 +537,11 @@
           }
           items.sort((a, b) => a.name.localeCompare(b.name));
           state.inputDirHandle = null;
+          for (const old of state.images) {
+            if (old.url) {
+              try { URL.revokeObjectURL(old.url); } catch (e) {}
+            }
+          }
           state.images = items;
           state.currentIndex = 0;
           status.textContent = `${items.length} images loaded`;
@@ -565,6 +571,11 @@
           images.push({ id: name, file, name, url, imgElement: img, width: img.naturalWidth, height: img.naturalHeight, fitMode: 'height', userZoom: 1.0, panX: 0, panY: 0, cropRect: null, applied: false, savedFilename: null });
         }
 
+        for (const old of state.images) {
+          if (old.url) {
+            try { URL.revokeObjectURL(old.url); } catch (e) {}
+          }
+        }
         state.images = images;
         state.currentIndex = 0;
         status.textContent = `${images.length} images loaded`;
@@ -580,6 +591,7 @@
       const items = [];
       for (const file of files) {
         if (!IMAGE_EXT_RE.test(file.name)) continue;
+        if (state.images.some((img) => img.name === file.name && img.file.size === file.size)) continue;
         const url = URL.createObjectURL(file);
         const img = new Image();
         const loadedImg = await new Promise((res) => { img.onload = () => res(img); img.onerror = () => res(null); img.src = url; });
@@ -595,8 +607,11 @@
     }
 
     let view = { S: 1, ox: 0, oy: 0 };
+    // ponytail: viewport-scale cache of the current frame; keyed on element identity + S + dpr so pan reuses, zoom/resize/nav rebuild
+    let scaledCache = { img: null, S: 0, dpr: 1, canvas: null };
 
     function calculateCropRect(image, fitMode, aspectRatio) {
+      if (fitMode === 'custom') return image.cropRect; // ponytail: never silently width-fit a manual rect
       let w, h, x, y;
       if (fitMode === 'height') {
         h = image.height;
@@ -616,7 +631,8 @@
     }
 
     function ensureCropRect(image) {
-      if (image.cropRect === null || image.cropRect.ratio !== state.aspectRatio) {
+      // ponytail: custom images keep their manual rect even after a ratio change — never re-fit them.
+      if (image.fitMode !== 'custom' && (image.cropRect === null || image.cropRect.ratio !== state.aspectRatio)) {
         image.cropRect = calculateCropRect(image, image.fitMode, state.aspectRatio);
       }
     }
@@ -636,7 +652,7 @@
 
     async function uniqueFilename(dirHandle, base, format) {
       let name = base + '.' + format;
-      for (let i = 1; i < 100; i++) {
+      for (let i = 1; ; i++) {  // ponytail: unbounded; exits only via catch-return
         try {
           await dirHandle.getFileHandle(name);
           name = base + '_' + i + '.' + format;
@@ -644,7 +660,6 @@
           return name;
         }
       }
-      return name;
     }
 
     function saveBlobFallback(blob, filename) {
@@ -739,7 +754,7 @@
           await saveCroppedImage(img, filename);
           done++;
           if (!state.outputDirHandle) {
-            await new Promise(r => setTimeout(r, 150));
+            await new Promise(r => setTimeout(r, 100));
           }
         }
         status.textContent = `Успешно экспортировано: ${done} кадров`;
@@ -771,14 +786,19 @@
       ctx.restore();
     }
 
+    let rafPending = false;
+    function scheduleRender() { if (!rafPending) { rafPending = true; requestAnimationFrame(() => { rafPending = false; renderCanvas(); }); } }
+
     function renderCanvas() {
       const canvas = document.getElementById('canvas');
       const viewport = document.getElementById('viewport');
       const vw = viewport.clientWidth;
       const vh = viewport.clientHeight;
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = vw * dpr;
-      canvas.height = vh * dpr;
+      if (canvas.width !== Math.round(vw * dpr) || canvas.height !== Math.round(vh * dpr)) {
+        canvas.width = Math.round(vw * dpr);
+        canvas.height = Math.round(vh * dpr);
+      }
       const ctx = canvas.getContext('2d');
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = '#111';
@@ -802,14 +822,23 @@
       const ox = (vw - img.width * S) / 2 + panX;
       const oy = (vh - img.height * S) / 2 + panY;
       view = { S, ox, oy };
-      ctx.drawImage(img.imgElement, ox, oy, img.width * S, img.height * S);
+      const dw = img.width * S;
+      const dh = img.height * S;
+      if (!scaledCache.canvas || scaledCache.img !== img.imgElement || scaledCache.S !== S || scaledCache.dpr !== dpr) {
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(dw * dpr));
+        c.height = Math.max(1, Math.round(dh * dpr));
+        c.getContext('2d').drawImage(img.imgElement, 0, 0, c.width, c.height);
+        scaledCache = { img: img.imgElement, S, dpr, canvas: c };
+      }
+      ctx.drawImage(scaledCache.canvas, ox, oy, dw, dh);
       // ponytail: ghost overlay — draw previous frame with globalAlpha after current so it is visible
       if (state.overlayMode && state.currentIndex > 0) {
         const prevImg = state.images[state.currentIndex - 1];
         if (prevImg && prevImg.width) {
-          const pS = Math.min(vw / prevImg.width, vh / prevImg.height) * userZoom;
-          const pOx = (vw - prevImg.width * pS) / 2 + panX;
-          const pOy = (vh - prevImg.height * pS) / 2 + panY;
+          const pS = Math.min(vw / prevImg.width, vh / prevImg.height) * (prevImg.userZoom || 1.0);
+          const pOx = (vw - prevImg.width * pS) / 2 + (prevImg.panX || 0);
+          const pOy = (vh - prevImg.height * pS) / 2 + (prevImg.panY || 0);
           ctx.save();
           ctx.globalAlpha = state.overlayOpacity;
           ctx.drawImage(prevImg.imgElement, pOx, pOy, prevImg.width * pS, prevImg.height * pS);
@@ -846,7 +875,7 @@
         ctx.font = '12px sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
-        ctx.fillText('Overlay: frame ' + state.currentIndex, 8, 8);
+        ctx.fillText('Overlay: frame ' + (state.currentIndex - 1), 8, 8);
       }
       updateInspector();
     }
@@ -859,6 +888,29 @@
       let w = 140, h = Math.round(140 / r);
       if (h > 140) { h = 140; w = Math.round(140 * r); }
       return { w, h };
+    }
+    function updateActiveThumb(oldIndex, newIndex) {
+      const sb = document.getElementById('storyboard');
+      const thumbs = sb.querySelectorAll('.thumb');
+      if (thumbs[oldIndex]) thumbs[oldIndex].classList.remove('active');
+      if (thumbs[newIndex]) {
+        thumbs[newIndex].classList.add('active');
+        thumbs[newIndex].scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+      }
+    }
+    // ponytail: lazily-built downscaled preview bitmap (max 280px) so thumbnails draw from a small source, not full-res.
+    function ensureThumb(item) {
+      const el = item.imgElement;
+      if (!el || !el.naturalWidth) return null;
+      if (item.thumb) return item.thumb;
+      const maxDim = 280;
+      const s = Math.min(1, maxDim / Math.max(el.naturalWidth, el.naturalHeight));
+      const t = document.createElement('canvas');
+      t.width = Math.max(1, Math.round(el.naturalWidth * s));
+      t.height = Math.max(1, Math.round(el.naturalHeight * s));
+      t.getContext('2d').drawImage(el, 0, 0, t.width, t.height);
+      item.thumb = t;
+      return t;
     }
     function renderStoryboard() {
       const sb = document.getElementById('storyboard');
@@ -878,10 +930,13 @@
         const drawThumb = () => {
           const el = item.imgElement;
           if (!el || !el.complete || !el.naturalWidth) return false;
-          const cr = item.cropRect || { x: 0, y: 0, w: el.naturalWidth, h: el.naturalHeight, ratio: state.aspectRatio };
+          const cr = item.cropRect || calculateCropRect(item, item.fitMode, state.aspectRatio);
           cv.width = box.w;
           cv.height = box.h;
-          cv.getContext('2d').drawImage(el, cr.x, cr.y, cr.w, cr.h, 0, 0, cv.width, cv.height);
+          const t = ensureThumb(item);
+          const src = t || el;
+          const sc = t ? (t.width / el.naturalWidth) : 1;
+          cv.getContext('2d').drawImage(src, cr.x * sc, cr.y * sc, cr.w * sc, cr.h * sc, 0, 0, cv.width, cv.height);
           return true;
         };
         if (!drawThumb() && item.imgElement) {
@@ -916,6 +971,7 @@
 
     }
     let dragIndex = null;
+    let lastDropMark = null;
     const sbEl = document.getElementById('storyboard');
     sbEl.addEventListener('dragstart', (e) => {
       const t = e.target.closest('.thumb');
@@ -928,14 +984,15 @@
   e.preventDefault();
   e.dataTransfer.dropEffect = 'move';
   const t = e.target.closest('.thumb');
-  sbEl.querySelectorAll('.thumb').forEach(th => th.classList.remove('drop-before', 'drop-after'));
-  if (!t) return;
+  if (lastDropMark) lastDropMark.classList.remove('drop-before', 'drop-after');
+  if (!t) { lastDropMark = null; return; }
   const r = t.getBoundingClientRect();
+  lastDropMark = t;
   t.classList.add((e.clientX - r.left) < r.width / 2 ? 'drop-before' : 'drop-after');
 });
     sbEl.addEventListener('drop', (e) => {
   e.preventDefault();
-  sbEl.querySelectorAll('.thumb').forEach(th => th.classList.remove('drop-before', 'drop-after'));
+  if (lastDropMark) { lastDropMark.classList.remove('drop-before', 'drop-after'); lastDropMark = null; }
   const t = e.target.closest('.thumb');
   if (!t || dragIndex === null) return;
   const r = t.getBoundingClientRect();
@@ -952,7 +1009,7 @@
   renderCanvas();
 });
     sbEl.addEventListener('dragend', () => {
-  sbEl.querySelectorAll('.thumb').forEach(th => th.classList.remove('drop-before', 'drop-after'));
+  if (lastDropMark) { lastDropMark.classList.remove('drop-before', 'drop-after'); lastDropMark = null; }
   dragIndex = null;
 });
 
@@ -960,6 +1017,7 @@
     document.getElementById('btnSetOutput').addEventListener('click', setOutputFolder);
     document.getElementById('selFormat').addEventListener('change', (e) => {
       state.exportFormat = e.target.value;
+      updateInspector();
     });
     let dragState = null;
 
@@ -1052,13 +1110,13 @@
         img.fitMode = 'custom';
         img.cropRect = { x: Math.round(x), y: Math.round(y), w: Math.round(newW), h: Math.round(newH), ratio };
         redrawActiveThumb();
-        renderCanvas();
+        scheduleRender();
         return;
       }
       if (dragState.mode === 'pan') {
         img.panX = dragState.startPanX + (e.clientX - dragState.startMouseX);
         img.panY = dragState.startPanY + (e.clientY - dragState.startMouseY);
-        renderCanvas();
+        scheduleRender();
         return;
       }
       const dx = (e.clientX - dragState.startMouseX) / S;
@@ -1067,7 +1125,7 @@
       img.cropRect.x = Math.max(0, Math.min(img.width - img.cropRect.w, dragState.startCropX + dx));
       img.cropRect.y = Math.max(0, Math.min(img.height - img.cropRect.h, dragState.startCropY + dy));
       redrawActiveThumb();
-      renderCanvas();
+      scheduleRender();
     });
 
     // Redraw the selected thumbnail's canvas from its cropRect (shared by drag end + live drag).
@@ -1077,11 +1135,14 @@
       const item = getCurrentImage();
       const el = item && item.imgElement;
       if (!el || !el.complete || !el.naturalWidth) return;
-      const cr = item.cropRect || { x: 0, y: 0, w: el.naturalWidth, h: el.naturalHeight, ratio: state.aspectRatio };
+      const cr = item.cropRect || calculateCropRect(item, item.fitMode, state.aspectRatio);
       const box = thumbBoxSize(cr.ratio || (cr.w / cr.h));
       act.width = box.w;
       act.height = box.h;
-      act.getContext('2d').drawImage(el, cr.x, cr.y, cr.w, cr.h, 0, 0, act.width, act.height);
+      const t = ensureThumb(item);
+      const src = t || el;
+      const sc = t ? (t.width / el.naturalWidth) : 1;
+      act.getContext('2d').drawImage(src, cr.x * sc, cr.y * sc, cr.w * sc, cr.h * sc, 0, 0, act.width, act.height);
     }
 
     function stopDrag() {
@@ -1101,7 +1162,7 @@
     const my = e.clientY - rect.top;
     const zoomFactor = e.ctrlKey ? Math.pow(1.01, -e.deltaY) : (e.deltaY < 0 ? 1.1 : 0.9);
     zoomAt(mx, my, zoomFactor);
-    renderCanvas();
+    scheduleRender();
   }, { passive: false });
     canvasEl.style.cursor = 'grab';
 
@@ -1131,7 +1192,9 @@
     selAspect.addEventListener('change', () => {
       setAspectRatio(selAspect.value);
       state.images.forEach(img => {
-        img.cropRect = calculateCropRect(img, img.fitMode, state.aspectRatio);
+        if (img.fitMode !== 'custom') {
+          img.cropRect = calculateCropRect(img, img.fitMode, state.aspectRatio);
+        }
       });
       renderCanvas();
       renderStoryboard();
